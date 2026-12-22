@@ -1,109 +1,98 @@
 # nizax
 
-Lint-style collision trace checks for UUIDs and IDs, implemented in TypeScript with zero dependencies.
+Duration string repair tool: nizax rewrites the many spellings of elapsed time in your config into one consistent form.
 
-Collision trace checks for UUIDs and IDs (typescript, single file, no dependencies)
+I wrote nizax after `90m` was read as ninety months by one service and ninety minutes by the rest. It is written in Elixir.
 
+## Documents
 
-## Documentation
+- USAGE.md for commands
+- DESIGN.md for the accepted grammar
+- FAQ.md about ambiguous units
+- CHANGELOG.md for what moved
+- EXAMPLES.md of before and after files
+- escript builds are published with releases, plus a wiki
 
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about collision trace
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/tahuq/nizax/releases) and [wiki](https://github.com/tahuq/nizax/wiki)
-
-## Quick start
-
-```sh
-npx nizax sample.uuid
-```
-
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--stop", "sample.uuid"]);
-```
-
-Returns 0 if nothing was found, 1 if any check failed, 2 if the input could not be read.
-
-## The problem
-
-ULIDs use Crockford base32 and sort lexically by time. That alone justifies a check. Add the fact that UUID version 7 is time-ordered, version 4 is random.
-
-## Setup
+## Installation
 
 ```sh
-npm install github:tahuq/nizax
+mix deps.compile && mix escript.install
 ```
 
-Zero dependencies; requires Node 20 or newer.
+Elixir 1.16 on OTP 26, no hex packages.
 
-## Checks
+## Usage
 
-- Some systems store UUIDs with braces or without hyphens.
-- Byte order of UUIDs differs in some Microsoft formats.
-- Uppercase and lowercase hex forms denote the same UUID.
-- The nil UUID (all zeros) often slips through validation.
+```sh
+nizax rewrite app.conf --style compact
+```
 
-## Command-line options
+From Elixir:
 
-| Option | Effect |
+```elixir
+{:ok, seconds} = Durek.parse("1h30m")
+IO.puts(Durek.format(seconds, :iso8601))
+```
+
+Status 0 means already consistent, 3 means values were rewritten or would be, and 6 means something could not be interpreted.
+
+## Switches
+
+| Switch | Result |
 |---|---|
-| `--stop` | halt after the first failing check |
-| `--json` | emit a JSON array of findings |
-| `--no-output` | only the exit status matters |
-| `--from-stdin` | take input on standard input |
-| `--first N` | check only the first N identifiers |
+| `--style iso` | produce values such as `PT90M` |
+| `--dry` | show the diff and touch nothing |
+| `--bare-unit s` | how to read a number with no suffix |
+| `--keys '*_timeout'` | only edit settings with matching names |
 
-## Not supported
+## Why repair is delicate
 
-Pathological inputs may be slow; correctness wins.
+`P1M` is one month and `PT1M` is one minute, separated by a single letter. A day is not always 24 hours where clocks shift, and a month has no fixed length at all, so neither converts to seconds without a starting point.
 
-## Common questions
+## Problems it finds
 
-**CI friendly?**
-Yes; exit status plus optional JSON.
+- A bare `30` whose unit depends on the library reading it.
+- Fractions such as `1.5h`, which several parsers truncate to one hour.
+- Capital `M` used for minutes in a place where it means mega or month.
+- Totals like `3600s` that would read better as one hour.
 
-**Same input, same output?**
-Yes, byte for byte.
+## Questions
 
-**Does it touch the original UUIDs and IDs?**
-Never. Fixes, if requested, go to a new file.
+**Will comments survive?**
+Yes, only the value's characters change.
 
+**What happens to months?**
+They are reported and left untouched.
 
-## Reporting issues
+**Can it guard a repository?**
+Run it with `--dry` and fail on status 3.
 
-Please paste the exact input; most bugs are edge cases.
+## Contributing
 
-## Reference
+Quote the original setting and name the program that consumes it, since each has its own grammar.
 
-ULIDs use Crockford base32 and sort lexically by time. UUID version 7 is time-ordered, version 4 is random. Some systems store UUIDs with braces or without hyphens. Byte order of UUIDs differs in some Microsoft formats. Uppercase and lowercase hex forms denote the same UUID. The nil UUID (all zeros) often slips through validation.
+## Notes on writing intervals
 
-## Example run
+Go accepts `ms` and `h` but has no day unit. Nginx allows `1h 30m` with a space. Systemd understands `5min`. Java prefers the ISO form. Kubernetes objects mix plain seconds with suffixed strings depending on the field. Putting the unit into the key name, as in `retry_after_seconds`, removes the question altogether.
+
+## Sample rewrite
 
 ```
-[WARN] nizax identifier=1 ULIDs use Crockford base32 and sort lexically by time
-[OK] nizax identifier=2 UUID version 7 is time-ordered, version 4 is random
-[WARN] nizax identifier=3 some systems store UUIDs with braces or without hyphens
-[WARN] nizax identifier=4 byte order of UUIDs differs in some Microsoft formats
-[FIXABLE] nizax identifier=5 uppercase and lowercase hex forms denote the same UUID
-[WARN] nizax identifier=6 the nil UUID (all zeros) often slips through validation
-[FIXABLE] nizax identifier=7 ULIDs use Crockford base32 and sort lexically by time
-[FIXABLE] nizax identifier=8 UUID version 7 is time-ordered, version 4 is random
+read_timeout    90m      -> 1h30m
+session_ttl     3600     -> 1h          (assumed seconds)
+backoff         1.5h     -> 1h30m
+retention       P1M      !  month, left as written
+cooldown        250ms       already fine
 ```
 
-## How it is tested
+## Verification
 
-Tests run every check against small inputs and compare the result with a golden file. Regressions get a new golden file.
+Every accepted spelling is parsed, formatted and parsed again; the second value must equal the first across ten thousand generated cases.
 
-## Principles
+## Decisions
 
-Fails closed; options open it up. Everything is a command-line option. Stable ordering of results.
+Anything with two readings stays as it was and is listed for you. A rewrite never changes the length of time expressed. Files are replaced atomically, and the previous copy is kept with a `.orig` suffix until you delete it.
 
-## Releases
+## Versions
 
-- 0.1.0 published as a GitHub release.
+- 0.5: key name filtering.
